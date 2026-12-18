@@ -180,7 +180,18 @@ func (o *organizer) handle(src string, dates map[string]exif.Date) (string, outc
 		return fmt.Sprintf("ERROR: %s: %v", src, err), outcomeError
 	}
 	if dup != "" {
-		return fmt.Sprintf("DUPLICATE: %s -> %s (same SHA256)", src, dup), outcomeDuplicate
+		msg := fmt.Sprintf("DUPLICATE: %s -> %s (same SHA256)", src, dup)
+		if !o.opts.Move {
+			return msg, outcomeDuplicate
+		}
+		// Con -move la sorgente si svuota: il duplicato è già in archivio.
+		if o.opts.DryRun {
+			return msg + " [would remove source]", outcomeDuplicate
+		}
+		if err := removeDuplicate(src, dup); err != nil {
+			return fmt.Sprintf("ERROR: %s: %v", src, err), outcomeError
+		}
+		return msg + " [source removed]", outcomeDuplicate
 	}
 
 	dst := idx.uniqueName(filepath.Base(src))
@@ -353,6 +364,24 @@ func copyFile(src, dst string) (err error) {
 		return err
 	}
 	return os.Chtimes(dst, info.ModTime(), info.ModTime())
+}
+
+// removeDuplicate elimina src, che ha lo stesso contenuto di dup. Rifiuta
+// se sono lo stesso file (es. tramite un link), altrimenti si perderebbe
+// l'unica copia.
+func removeDuplicate(src, dup string) error {
+	si, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	di, err := os.Stat(dup)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(si, di) {
+		return fmt.Errorf("è lo stesso file di %s, non eliminato", dup)
+	}
+	return os.Remove(src)
 }
 
 // moveFile rinomina src in dst; se sono su filesystem diversi copia e

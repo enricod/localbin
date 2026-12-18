@@ -77,8 +77,49 @@ func TestRunMove(t *testing.T) {
 	if exists(filepath.Join(src, "a.jpg")) || exists(filepath.Join(src, "sub", "a.jpg")) {
 		t.Error("i file spostati sono ancora nella sorgente")
 	}
+	if exists(filepath.Join(src, "sub2", "a.JPG")) {
+		t.Error("con Move il duplicato deve essere eliminato dalla sorgente")
+	}
+	day := filepath.Join(dst, "2023", "2023-05-01")
+	if got, _ := os.ReadFile(filepath.Join(day, "a.jpg")); string(got) != "AAA" {
+		t.Errorf("copia in archivio = %q, want AAA", got)
+	}
+}
+
+func TestRunMoveDryRunKeepsDuplicate(t *testing.T) {
+	src, dst, r := setup(t)
+	var log bytes.Buffer
+	st, err := Run(Options{Source: src, Dest: dst, Move: true, DryRun: true, Out: &log}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Duplicates != 1 {
+		t.Errorf("stats = %+v\n%s", st, log.String())
+	}
 	if !exists(filepath.Join(src, "sub2", "a.JPG")) {
-		t.Error("il duplicato non deve essere spostato")
+		t.Error("dry run non deve eliminare il duplicato")
+	}
+}
+
+// Se la cartella di arrivo è un link alla cartella della sorgente, il
+// "duplicato" trovato è il file stesso: non va eliminato.
+func TestRunMoveNeverDeletesTheSameFile(t *testing.T) {
+	root := t.TempDir()
+	src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+	write(t, filepath.Join(src, "a.jpg"), "AAA")
+	if err := os.MkdirAll(filepath.Join(dst, "2023"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(src, filepath.Join(dst, "2023", "2023-05-01")); err != nil {
+		t.Fatal(err)
+	}
+	r := fakeReader{"a.jpg": time.Date(2023, 5, 1, 10, 0, 0, 0, time.UTC)}
+	var log bytes.Buffer
+	if _, err := Run(Options{Source: src, Dest: dst, Move: true, Out: &log}, r); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(src, "a.jpg")) {
+		t.Errorf("il file è stato eliminato come duplicato di se stesso\n%s", log.String())
 	}
 }
 

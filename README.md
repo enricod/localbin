@@ -94,6 +94,8 @@ Comportamento:
 - **Duplicati**: un file con lo stesso contenuto (SHA256) di uno già presente
   nella cartella di arrivo viene saltato. Con `-dry-run` vengono riconosciuti
   anche i duplicati tra i file della sorgente.
+  Con `-move` il duplicato viene eliminato dalla sorgente, perché una copia
+  identica è già in archivio (con `-dry-run` viene solo indicato).
 - **Nomi in conflitto**: se il nome è già usato si aggiunge un suffisso
   `_001`, `_002`, ...
 - **File già al loro posto**: vengono lasciati dove sono, quindi si può
