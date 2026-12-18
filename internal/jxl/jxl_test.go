@@ -1,0 +1,105 @@
+package jxl
+
+import (
+	"bytes"
+	"image"
+	"image/jpeg"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestDestPath(t *testing.T) {
+	if got := DestPath("/a/b.c/IMG.JPEG"); got != "/a/b.c/IMG.jxl" {
+		t.Errorf("got %s", got)
+	}
+}
+
+func writeJPEG(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := jpeg.Encode(f, image.NewRGBA(image.Rect(0, 0, 16, 16)), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFindJPEGs(t *testing.T) {
+	dir := t.TempDir()
+	writeJPEG(t, filepath.Join(dir, "a.jpg"))
+	writeJPEG(t, filepath.Join(dir, "b.JPEG"))
+	writeJPEG(t, filepath.Join(dir, "sub", "c.jpg"))
+	os.WriteFile(filepath.Join(dir, "d.png"), nil, 0o644)
+
+	flat, _ := FindJPEGs(dir, false)
+	rec, _ := FindJPEGs(dir, true)
+	if len(flat) != 2 || len(rec) != 3 {
+		t.Errorf("flat=%v rec=%v", flat, rec)
+	}
+}
+
+func TestRunWithCjxl(t *testing.T) {
+	if _, err := exec.LookPath("cjxl"); err != nil {
+		t.Skip("cjxl non installato")
+	}
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.jpg"), filepath.Join(dir, "b.jpg")
+	writeJPEG(t, a)
+	writeJPEG(t, b)
+	old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.Local)
+	os.Chtimes(a, old, old)
+	os.WriteFile(filepath.Join(dir, "b.jxl"), []byte("esistente"), 0o644)
+
+	var out, errb bytes.Buffer
+	st, err := Run(Options{Dir: dir, Jobs: 2, Delete: true, Out: &out, Err: &errb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Converted != 1 || st.Skipped != 1 || st.Failed != 0 {
+		t.Fatalf("stats=%+v\nout=%s\nerr=%s", st, out.String(), errb.String())
+	}
+	info, err := os.Stat(filepath.Join(dir, "a.jxl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(old) {
+		t.Errorf("mtime = %v, want %v", info.ModTime(), old)
+	}
+	if _, err := os.Stat(a); err == nil {
+		t.Error("con Delete il JPEG doveva essere eliminato")
+	}
+	if _, err := os.Stat(b); err != nil {
+		t.Error("il JPEG saltato non deve essere eliminato")
+	}
+}
+
+func TestExifReadableAfterConversion(t *testing.T) {
+	for _, bin := range []string{"cjxl", "exiftool"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " non installato")
+		}
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a.jpg")
+	writeJPEG(t, src)
+	if out, err := exec.Command("exiftool", "-q", "-overwrite_original",
+		"-DateTimeOriginal=2023:05:01 10:00:00", src).CombinedOutput(); err != nil {
+		t.Fatalf("exiftool: %v %s", err, out)
+	}
+	var buf bytes.Buffer
+	if st, _ := Run(Options{Dir: dir, Jobs: 1, Out: &buf, Err: &buf}); st.Converted != 1 {
+		t.Fatalf("conversione fallita: %s", buf.String())
+	}
+	out, err := exec.Command("exiftool", "-s3", "-DateTimeOriginal", filepath.Join(dir, "a.jxl")).Output()
+	if err != nil || string(bytes.TrimSpace(out)) != "2023:05:01 10:00:00" {
+		t.Errorf("DateTimeOriginal nel JXL = %q (err %v)", out, err)
+	}
+}
