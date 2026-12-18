@@ -92,8 +92,9 @@ La data viene letta con exiftool dal primo tag disponibile, in quest'ordine:
 Comportamento:
 
 - **Duplicati**: un file con lo stesso contenuto (SHA256) di uno già presente
-  nella cartella di arrivo viene saltato. Con `-dry-run` vengono riconosciuti
-  anche i duplicati tra i file della sorgente.
+  nella cartella di arrivo viene saltato. Vale anche per i duplicati tra i
+  file della sorgente: il primo viene organizzato, gli altri saltati, anche
+  con `-dry-run`.
   Con `-move` il duplicato viene eliminato dalla sorgente, perché una copia
   identica è già in archivio (con `-dry-run` viene solo indicato).
 - **Nomi in conflitto**: se il nome è già usato si aggiunge un suffisso
