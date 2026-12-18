@@ -140,6 +140,8 @@ foto jxl [-r] [-d DISTANZA] [-j JOBS] [-delete] DIRECTORY
   diventa circa il 20% più piccolo.
 - I `.jxl` già esistenti vengono saltati, e in quel caso il JPEG non viene
   eliminato nemmeno con `-delete`.
+- Se due JPEG darebbero lo stesso `.jxl` (es. `foto.jpg` e `foto.jpeg`), viene
+  convertito solo il primo; l'altro viene saltato e non viene mai eliminato.
 - La data di modifica del file viene preservata.
 - I metadati EXIF vengono salvati **non compressi** (`cjxl --compress_boxes=0`),
   così exiftool, e quindi `foto organize`, legge la data di scatto anche dai

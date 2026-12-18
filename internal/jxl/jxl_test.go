@@ -103,3 +103,45 @@ func TestExifReadableAfterConversion(t *testing.T) {
 		t.Errorf("DateTimeOriginal nel JXL = %q (err %v)", out, err)
 	}
 }
+
+// fakeCjxl crea uno script che si comporta come cjxl (copia src in dst)
+// dopo una pausa, così due conversioni concorrenti si sovrappongono.
+func fakeCjxl(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "cjxl")
+	script := "#!/bin/sh\nfor a; do :; done\nsleep 0.2\nshift $(($# - 2))\ncp \"$1\" \"$2\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// foo.jpg e foo.jpeg producono entrambi foo.jxl: uno solo deve essere
+// convertito, e l'altro non deve essere eliminato.
+func TestRunSameDestination(t *testing.T) {
+	dir := t.TempDir()
+	jpeg1, jpeg2 := filepath.Join(dir, "foo.jpeg"), filepath.Join(dir, "foo.jpg")
+	writeJPEG(t, jpeg1)
+	writeJPEG(t, jpeg2)
+
+	var out, errb bytes.Buffer
+	st, err := Run(Options{Dir: dir, Jobs: 4, Delete: true, Out: &out, Err: &errb, Bin: fakeCjxl(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Converted != 1 || st.Skipped != 1 || st.Failed != 0 {
+		t.Fatalf("stats=%+v\nout=%s\nerr=%s", st, out.String(), errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "foo.jxl")); err != nil {
+		t.Error("foo.jxl mancante")
+	}
+	left := 0
+	for _, p := range []string{jpeg1, jpeg2} {
+		if _, err := os.Stat(p); err == nil {
+			left++
+		}
+	}
+	if left != 1 {
+		t.Errorf("JPEG rimasti = %d, want 1\nout=%s", left, out.String())
+	}
+}

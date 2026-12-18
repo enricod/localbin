@@ -93,7 +93,19 @@ func Run(opts Options) (Stats, error) {
 			}
 		})
 	}
+	// Più JPEG possono avere lo stesso .jxl di arrivo (foo.jpg e foo.jpeg):
+	// solo il primo viene convertito, così due conversioni parallele non
+	// scrivono sullo stesso file e con -delete non si perde nessun JPEG.
+	owner := make(map[string]string, len(files))
 	for _, f := range files {
+		dst := DestPath(f)
+		if first, ok := owner[dst]; ok {
+			mu.Lock()
+			result{src: f, dst: dst, skipped: true, conflict: first}.report(opts, &st)
+			mu.Unlock()
+			continue
+		}
+		owner[dst] = f
 		work <- f
 	}
 	close(work)
@@ -104,12 +116,16 @@ func Run(opts Options) (Stats, error) {
 type result struct {
 	src, dst        string
 	skipped         bool
+	conflict        string // altro JPEG che produce lo stesso dst
 	err             error
 	sizeIn, sizeOut int64
 }
 
 func (r result) report(opts Options, st *Stats) {
 	switch {
+	case r.skipped && r.conflict != "":
+		st.Skipped++
+		fmt.Fprintf(opts.Out, "salto (%s usa già %s): %s\n", r.conflict, r.dst, r.src)
 	case r.skipped:
 		st.Skipped++
 		fmt.Fprintf(opts.Out, "salto (esiste): %s\n", r.dst)
