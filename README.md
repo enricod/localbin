@@ -171,15 +171,19 @@ le **elenca e basta**, senza modificare nulla.
 |---------------|-----------------------------------------------------------------|
 | `-delete`     | elimina le copie, tenendo un file per gruppo                    |
 | `-dry-run`    | con `-delete`, mostra cosa verrebbe eliminato senza eliminarlo  |
-| `-prefer DIR` | tieni di preferenza i file sotto questa cartella                |
+| `-prefer DIR` | tieni sempre i file sotto questa cartella                       |
 | `-ext LISTA`  | considera solo queste estensioni, separate da virgola           |
 | `-j JOBS`     | file letti in parallelo (default: numero di CPU)                |
 
-In ogni gruppo il file da tenere è scelto così:
+In ogni gruppo si tiene un solo file: il più vecchio (data di modifica) e, a
+parità di data, quello con il percorso più corto.
 
-1. quello sotto la cartella indicata con `-prefer`, se c'è;
-2. altrimenti il più vecchio (data di modifica);
-3. a parità di data, quello con il percorso più corto.
+Con `-prefer DIR` si tengono invece **tutti** i file che stanno sotto `DIR`,
+anche se identici tra loro: vengono eliminate solo le copie che stanno fuori.
+Così `foto dup -prefer ~/Foto -delete ~/Foto ~/Scaricati` ripulisce
+`~/Scaricati` senza toccare l'archivio. `DIR` deve esistere ed essere una delle
+cartelle esaminate, una loro sottocartella o una cartella che le contiene:
+altrimenti il comando si ferma con un errore.
 
 ```
 3 file identici · 2.9 MiB · sha256 50a9f4b32f4d
@@ -189,7 +193,7 @@ In ogni gruppo il file da tenere è scelto così:
 
 File esaminati:       1520
 Gruppi di duplicati:  1
-Copie in più:         2
+Copie eliminabili:    2
 Spazio recuperabile:  5.7 MiB
 ```
 
@@ -197,9 +201,14 @@ Spazio recuperabile:  5.7 MiB
   almeno un altro file, quindi la scansione è veloce anche su archivi grandi.
 - Gli hard link e le cartelle passate più volte non contano come duplicati.
 - I file vuoti vengono ignorati.
+- I link simbolici nelle cartelle indicate vengono seguiti; i percorsi stampati
+  sono quelli reali.
+- Una cartella o un file che non si riesce a leggere viene segnalato con
+  `ERRORE:` e saltato; la ricerca continua e alla fine il comando esce con
+  codice 1.
 - Con `-delete`, prima di eliminare una copia il programma ricalcola l'hash sia
   del file da tenere sia della copia: se uno dei due è cambiato, non elimina
-  nulla.
+  nulla. Controlla anche che i due percorsi non portino allo stesso file.
 - Non riconosce la stessa foto salvata in formati diversi, per esempio un `.jpg`
   e il `.jxl` ottenuto convertendolo.
 

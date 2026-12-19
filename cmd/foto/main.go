@@ -211,8 +211,9 @@ func cmdDup(args []string) error {
 Cerca nelle DIRECTORY indicate (e sottocartelle) le immagini con contenuto
 identico (stesso SHA256), anche se hanno nomi diversi, e le elenca a gruppi.
 
-In ogni gruppo il primo file è quello da tenere: quello sotto la cartella
-indicata con -prefer, altrimenti il più vecchio, a parità il percorso più corto.
+In ogni gruppo si tiene un file: il più vecchio, a parità quello con il
+percorso più corto. Con -prefer si tengono invece tutti i file che stanno sotto
+la cartella indicata, anche se identici tra loro.
 Con -delete gli altri file del gruppo vengono eliminati.
 
 Opzioni:
@@ -221,7 +222,7 @@ Opzioni:
 	}
 	del := fs.Bool("delete", false, "elimina le copie, tenendo un file per gruppo")
 	dryRun := fs.Bool("dry-run", false, "con -delete, mostra cosa verrebbe eliminato senza eliminarlo")
-	prefer := fs.String("prefer", "", "tieni di preferenza i file sotto questa cartella")
+	prefer := fs.String("prefer", "", "tieni sempre i file sotto questa cartella (deve essere tra quelle esaminate)")
 	ext := fs.String("ext", "", "considera solo queste estensioni, separate da virgola (es. JPG,ORF)")
 	jobs := fs.Int("j", runtime.NumCPU(), "file letti in parallelo")
 
@@ -250,15 +251,18 @@ Opzioni:
 	var copies, wasted, freed int64
 	failed := len(res.Errors)
 	for _, g := range res.Groups {
-		copies += int64(len(g.Files) - 1)
+		copies += int64(len(g.Copies()))
 		wasted += g.Wasted()
 		fmt.Printf("%d file identici · %s · sha256 %s\n", len(g.Files), humanSize(g.Size), g.Hash[:12])
-		fmt.Printf("  tieni      %s\n", g.Files[0].Path)
-		for _, f := range g.Files[1:] {
-			fmt.Printf("  duplicato  %s\n", f.Path)
+		for _, f := range g.Files {
+			if f.Keep {
+				fmt.Printf("  tieni      %s\n", f.Path)
+			} else {
+				fmt.Printf("  duplicato  %s\n", f.Path)
+			}
 		}
 		if *del && *dryRun {
-			for _, f := range g.Files[1:] {
+			for _, f := range g.Copies() {
 				fmt.Printf("  DRY RUN ELIMINA: %s\n", f.Path)
 			}
 		} else if *del {
@@ -277,7 +281,7 @@ Opzioni:
 
 	fmt.Printf("File esaminati:       %d\n", res.Scanned)
 	fmt.Printf("Gruppi di duplicati:  %d\n", len(res.Groups))
-	fmt.Printf("Copie in più:         %d\n", copies)
+	fmt.Printf("Copie eliminabili:    %d\n", copies)
 	if *del && !*dryRun {
 		fmt.Printf("Spazio liberato:      %s\n", humanSize(freed))
 	} else {

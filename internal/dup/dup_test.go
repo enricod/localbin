@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -133,5 +134,141 @@ func TestRemoveRefusesIfKeepChanged(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("%s eliminato", p)
 		}
+	}
+}
+
+// Una cartella passata tramite link simbolico deve essere esaminata.
+func TestSymlinkedRoot(t *testing.T) {
+	root := setup(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skip("link simbolici non supportati:", err)
+	}
+	res, err := Find(Options{Dirs: []string{link}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Scanned != 6 || len(res.Groups) != 1 {
+		t.Errorf("Scanned=%d gruppi=%d", res.Scanned, len(res.Groups))
+	}
+}
+
+// -prefer indicato tramite un link simbolico deve valere lo stesso.
+func TestPreferThroughSymlink(t *testing.T) {
+	root := setup(t)
+	link := filepath.Join(t.TempDir(), "a-link")
+	if err := os.Symlink(filepath.Join(root, "a"), link); err != nil {
+		t.Skip("link simbolici non supportati:", err)
+	}
+	res, err := Find(Options{Dirs: []string{root}, Prefer: link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Groups[0].Files[0].Path; got != filepath.Join(root, "a", "IMG_0001.jpg") {
+		t.Errorf("tenuto %s", got)
+	}
+}
+
+func TestPreferMustExistAndBeScanned(t *testing.T) {
+	root := setup(t)
+	if _, err := Find(Options{Dirs: []string{root}, Prefer: filepath.Join(root, "refuso")}); err == nil {
+		t.Error("-prefer inesistente deve dare errore")
+	}
+	if _, err := Find(Options{Dirs: []string{filepath.Join(root, "a")}, Prefer: filepath.Join(root, "b")}); err == nil {
+		t.Error("-prefer fuori dalle cartelle esaminate deve dare errore")
+	}
+	// Una cartella che contiene quelle esaminate va bene.
+	if _, err := Find(Options{Dirs: []string{filepath.Join(root, "a")}, Prefer: root}); err != nil {
+		t.Errorf("-prefer che contiene la cartella esaminata: %v", err)
+	}
+}
+
+// Con -prefer tutti i file sotto la cartella preferita vanno tenuti,
+// anche se identici tra loro.
+func TestPreferKeepsEveryPreferredFile(t *testing.T) {
+	root := setup(t)
+	res, err := Find(Options{Dirs: []string{root}, Prefer: filepath.Join(root, "b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := res.Groups[0]
+	var copies []string
+	for _, f := range g.Copies() {
+		copies = append(copies, f.Path)
+	}
+	if want := []string{filepath.Join(root, "a", "IMG_0001.jpg")}; !slices.Equal(copies, want) {
+		t.Fatalf("eliminabili = %v, want %v", copies, want)
+	}
+	if g.Wasted() != 5 {
+		t.Errorf("Wasted = %d, want 5", g.Wasted())
+	}
+	removed, err := Remove(g)
+	if err != nil || !slices.Equal(removed, copies) {
+		t.Fatalf("removed=%v err=%v", removed, err)
+	}
+	for _, name := range []string{"vacanze.JPG", "copia.jpg"} {
+		if _, err := os.Stat(filepath.Join(root, "b", name)); err != nil {
+			t.Errorf("%s sotto -prefer è stato eliminato", name)
+		}
+	}
+}
+
+// Una sottocartella illeggibile non deve interrompere la ricerca.
+func TestUnreadableDirIsReportedAndSkipped(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root legge tutto")
+	}
+	root := setup(t)
+	locked := filepath.Join(root, "lost+found")
+	write(t, filepath.Join(locked, "x.jpg"), "foto1", new)
+	os.Chmod(locked, 0)
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+
+	res, err := Find(Options{Dirs: []string{root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Errors) != 1 || len(res.Groups) != 1 || len(res.Groups[0].Files) != 3 {
+		t.Errorf("errors=%v gruppi=%+v", res.Errors, res.Groups)
+	}
+}
+
+// Remove non deve mai eliminare un percorso che è lo stesso file di
+// quello da tenere.
+func TestRemoveRefusesSameFile(t *testing.T) {
+	root := t.TempDir()
+	a, b := filepath.Join(root, "a.jpg"), filepath.Join(root, "b.jpg")
+	write(t, a, "foto", old)
+	if err := os.Link(a, b); err != nil {
+		t.Skip("hard link non supportati:", err)
+	}
+	h := "6187eb884a2243dbed3a648d69e5a1a538be022abc7d72d596fc0b1024fa3dab" // sha256("foto")
+	g := Group{Hash: h, Size: 4, Files: []File{{Path: a, Size: 4, Keep: true}, {Path: b, Size: 4}}}
+	removed, err := Remove(g)
+	if err == nil || len(removed) != 0 || !strings.Contains(err.Error(), "stesso file") {
+		t.Errorf("removed=%v err=%v", removed, err)
+	}
+	for _, p := range []string{a, b} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s eliminato", p)
+		}
+	}
+}
+
+// Se, rinominata la copia, il file da tenere sparisce, erano lo stesso
+// file: la rinomina va annullata. Qui lo simuliamo passando lo stesso
+// percorso come copia e come file da tenere.
+func TestRenameThenRemoveRestoresWhenKeepVanishes(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.jpg")
+	write(t, p, "foto", old)
+	err := renameThenRemove(p, p)
+	if err == nil || !strings.Contains(err.Error(), "stesso file") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "foto" {
+		t.Error("il file non è stato ripristinato")
+	}
+	if _, err := os.Lstat(p + tmpSuffix); err == nil {
+		t.Error("è rimasto il file temporaneo")
 	}
 }
