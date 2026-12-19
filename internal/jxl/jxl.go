@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/enricod/localbin/internal/progress"
 )
 
 // Options configura una conversione.
@@ -22,7 +24,8 @@ type Options struct {
 	Delete    bool // elimina il JPEG dopo una conversione riuscita
 	Out       io.Writer
 	Err       io.Writer
-	Bin       string // percorso di cjxl; default "cjxl"
+	Bin       string             // percorso di cjxl; default "cjxl"
+	Progress  *progress.Reporter // riga di stato; nil = nessuna
 }
 
 // Stats riassume l'esito di Run.
@@ -71,11 +74,18 @@ func FindJPEGs(dir string, recursive bool) ([]string, error) {
 
 // Run converte tutti i JPEG trovati, con opts.Jobs conversioni in parallelo.
 func Run(opts Options) (Stats, error) {
+	opts.Progress.Set("Cerco i JPEG…")
 	files, err := FindJPEGs(opts.Dir, opts.Recursive)
 	if err != nil {
 		return Stats{}, err
 	}
 	jobs := max(opts.Jobs, 1)
+	done := 0
+	// progress va chiamata con mu acquisito.
+	progress := func() {
+		opts.Progress.Set("Converto in JPEG XL: %d/%d fatti", done, len(files))
+	}
+	progress()
 
 	var (
 		mu sync.Mutex
@@ -89,6 +99,8 @@ func Run(opts Options) (Stats, error) {
 				res := convertOne(src, opts)
 				mu.Lock()
 				res.report(opts, &st)
+				done++
+				progress()
 				mu.Unlock()
 			}
 		})
@@ -102,6 +114,8 @@ func Run(opts Options) (Stats, error) {
 		if first, ok := owner[dst]; ok {
 			mu.Lock()
 			result{src: f, dst: dst, skipped: true, conflict: first}.report(opts, &st)
+			done++
+			progress()
 			mu.Unlock()
 			continue
 		}

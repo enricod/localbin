@@ -17,6 +17,7 @@ import (
 	"github.com/enricod/localbin/internal/jxl"
 	"github.com/enricod/localbin/internal/media"
 	"github.com/enricod/localbin/internal/organize"
+	"github.com/enricod/localbin/internal/progress"
 )
 
 const usage = `foto — strumenti per la gestione delle fotografie
@@ -103,19 +104,25 @@ Opzioni:
 		return errUsage
 	}
 
-	reader := exif.Exiftool{}
+	status := progress.Start(os.Stderr)
+	defer status.Stop()
+
+	reader := exif.Exiftool{Progress: func(done, total int) {
+		status.Set("Leggo le date con exiftool: %d/%d", done, total)
+	}}
 	if err := reader.CheckAvailable(); err != nil {
 		return err
 	}
 
-	out := io.Writer(os.Stdout)
+	stdout := status.Writer(os.Stdout)
+	out := stdout
 	if *logPath != "" {
 		f, err := os.Create(*logPath)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		out = io.MultiWriter(os.Stdout, f)
+		out = io.MultiWriter(stdout, f)
 	}
 
 	opts := organize.Options{
@@ -125,8 +132,10 @@ Opzioni:
 		DryRun:     *dryRun,
 		Extensions: media.NormalizeExtensions(strings.Split(*ext, ",")),
 		Out:        out,
+		Progress:   status,
 	}
 	st, err := organize.Run(opts, reader)
+	status.Stop()
 	if err != nil {
 		return err
 	}
@@ -181,15 +190,20 @@ Opzioni:
 		return err
 	}
 
+	status := progress.Start(os.Stderr)
+	defer status.Stop()
+
 	st, err := jxl.Run(jxl.Options{
 		Dir:       pos[0],
 		Recursive: *recursive,
 		Distance:  *distance,
 		Jobs:      *jobs,
 		Delete:    *del,
-		Out:       os.Stdout,
-		Err:       os.Stderr,
+		Out:       status.Writer(os.Stdout),
+		Err:       status.Writer(os.Stderr),
+		Progress:  status,
 	})
+	status.Stop()
 	if err != nil {
 		return err
 	}
@@ -235,12 +249,17 @@ Opzioni:
 		return errUsage
 	}
 
+	status := progress.Start(os.Stderr)
+	defer status.Stop()
+
 	res, err := dup.Find(dup.Options{
 		Dirs:       dirs,
 		Extensions: media.NormalizeExtensions(strings.Split(*ext, ",")),
 		Jobs:       *jobs,
 		Prefer:     *prefer,
+		Progress:   status,
 	})
+	status.Stop()
 	if err != nil {
 		return err
 	}
@@ -253,7 +272,7 @@ Opzioni:
 	for _, g := range res.Groups {
 		copies += int64(len(g.Copies()))
 		wasted += g.Wasted()
-		fmt.Printf("%d file identici · %s · sha256 %s\n", len(g.Files), humanSize(g.Size), g.Hash[:12])
+		fmt.Printf("%d file identici · %s · sha256 %s\n", len(g.Files), media.HumanSize(g.Size), g.Hash[:12])
 		for _, f := range g.Files {
 			if f.Keep {
 				fmt.Printf("  tieni      %s\n", f.Path)
@@ -283,26 +302,12 @@ Opzioni:
 	fmt.Printf("Gruppi di duplicati:  %d\n", len(res.Groups))
 	fmt.Printf("Copie eliminabili:    %d\n", copies)
 	if *del && !*dryRun {
-		fmt.Printf("Spazio liberato:      %s\n", humanSize(freed))
+		fmt.Printf("Spazio liberato:      %s\n", media.HumanSize(freed))
 	} else {
-		fmt.Printf("Spazio recuperabile:  %s\n", humanSize(wasted))
+		fmt.Printf("Spazio recuperabile:  %s\n", media.HumanSize(wasted))
 	}
 	if failed > 0 {
 		return errPartial
 	}
 	return nil
-}
-
-// humanSize formatta una dimensione in byte in unità binarie (KiB, MiB, ...).
-func humanSize(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }

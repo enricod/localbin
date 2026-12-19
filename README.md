@@ -73,6 +73,18 @@ foto <comando> -h   # opzioni di un comando
 Le opzioni possono stare prima o dopo gli argomenti: `foto organize -move src dst`
 e `foto organize src dst -move` sono equivalenti.
 
+Durante le operazioni lunghe, in fondo al terminale compare una riga di stato
+che si aggiorna sul posto, con la fase in corso, un contatore e il tempo
+trascorso:
+
+```
+Leggo le date con exiftool: 1200/8450  [0:42]
+Confronto i contenuti: 310/1520 file, 4.2 GiB di 21.7 GiB  [3:05]
+```
+
+La riga viene scritta solo se l'output va su un terminale: non finisce nei file
+di log né nell'output rediretto su file o in una pipe.
+
 ### `foto organize`: organizza per data di scatto
 
 ```sh
@@ -248,6 +260,7 @@ internal/organize/   logica di "foto organize"
 internal/jxl/        logica di "foto jxl"
 internal/dup/        logica di "foto dup"
 internal/media/      estensioni delle immagini e calcolo SHA256, comuni ai comandi
+internal/progress/   riga di stato mostrata durante le operazioni lunghe
 ```
 
 Per aggiungere un comando: crea un package in `internal/`, poi aggiungi una

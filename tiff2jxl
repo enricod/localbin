@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# tiff2jxl — converte in JPEG XL (senza perdita) i TIFF di una directory.
+# Uso: tiff2jxl [DIRECTORY]
+set -euo pipefail
+shopt -s nullglob nocaseglob
+
+dir="${1:-.}"
+for src in "$dir"/*.tif "$dir"/*.tiff; do
+    dst="${src%.*}.jxl"
+    if [[ -e "$dst" ]]; then
+        echo "salto (esiste): $dst"
+        continue
+    fi
+    if magick "$src" -quality 100 "$dst"; then
+        touch -r "$src" "$dst"
+        echo "$src -> $dst"
+    else
+        rm -f -- "$dst"
+        echo "ERRORE: $src" >&2
+    fi
+done

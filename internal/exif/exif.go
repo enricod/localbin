@@ -25,9 +25,11 @@ const (
 	goDateFmt       = "2006-01-02 15:04:05"
 )
 
-// batchSize limita il numero di file per invocazione di exiftool,
-// per restare lontani dal limite di lunghezza della riga di comando.
-const batchSize = 500
+// batchSize è il numero di file per invocazione di exiftool: abbastanza
+// grande da ammortizzare l'avvio di exiftool, abbastanza piccolo da
+// aggiornare spesso l'avanzamento e restare lontani dal limite di
+// lunghezza della riga di comando.
+const batchSize = 100
 
 // Date è la data di scatto di un file e il tag da cui proviene.
 type Date struct {
@@ -44,6 +46,9 @@ type Reader interface {
 // Exiftool implementa Reader invocando il comando exiftool.
 type Exiftool struct {
 	Bin string // percorso dell'eseguibile; default "exiftool"
+	// Progress, se non nil, viene chiamata all'inizio e dopo ogni blocco
+	// con il numero di file già letti e il totale.
+	Progress func(done, total int)
 }
 
 // CheckAvailable verifica che exiftool sia installato.
@@ -64,11 +69,17 @@ func (e Exiftool) bin() string {
 // Dates legge le date di tutti i file, a blocchi di batchSize.
 func (e Exiftool) Dates(paths []string) (map[string]Date, error) {
 	out := make(map[string]Date, len(paths))
+	progress := e.Progress
+	if progress == nil {
+		progress = func(int, int) {}
+	}
+	progress(0, len(paths))
 	for start := 0; start < len(paths); start += batchSize {
 		end := min(start+batchSize, len(paths))
 		if err := e.readBatch(paths[start:end], out); err != nil {
 			return nil, err
 		}
+		progress(end, len(paths))
 	}
 	return out, nil
 }

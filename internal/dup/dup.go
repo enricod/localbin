@@ -16,14 +16,16 @@ import (
 	"time"
 
 	"github.com/enricod/localbin/internal/media"
+	"github.com/enricod/localbin/internal/progress"
 )
 
 // Options configura la ricerca.
 type Options struct {
 	Dirs       []string
-	Extensions map[string]bool // nil = media.DefaultExtensions
-	Jobs       int             // hash calcolati in parallelo
-	Prefer     string          // se non vuoto, i file sotto questa cartella vengono sempre tenuti
+	Extensions map[string]bool    // nil = media.DefaultExtensions
+	Jobs       int                // hash calcolati in parallelo
+	Prefer     string             // se non vuoto, i file sotto questa cartella vengono sempre tenuti
+	Progress   *progress.Reporter // riga di stato; nil = nessuna
 }
 
 // File è un file trovato durante la ricerca.
@@ -85,7 +87,10 @@ func Find(opts Options) (Result, error) {
 		return res, err
 	}
 
-	files, walkErrs := collect(roots, exts)
+	opts.Progress.Set("Cerco le immagini…")
+	files, walkErrs := collect(roots, exts, func(n int) {
+		opts.Progress.Set("Cerco le immagini: %d trovate", n)
+	})
 	res.Scanned = len(files)
 
 	bySize := map[int64][]File{}
@@ -99,7 +104,7 @@ func Find(opts Options) (Result, error) {
 		}
 	}
 
-	hashes, hashErrs := hashAll(candidates, max(opts.Jobs, 1))
+	hashes, hashErrs := hashAll(candidates, max(opts.Jobs, 1), opts.Progress)
 	res.Errors = append(walkErrs, hashErrs...)
 
 	byHash := map[string][]File{}
@@ -193,8 +198,9 @@ type fileID struct{ dev, ino uint64 }
 
 // collect elenca le immagini sotto le cartelle indicate. Le cartelle e i
 // file che non si riescono a leggere vengono saltati e riportati tra gli
-// errori, senza interrompere la ricerca.
-func collect(roots []string, exts map[string]bool) ([]File, []error) {
+// errori, senza interrompere la ricerca. found viene chiamata a ogni
+// immagine trovata, con il totale finora.
+func collect(roots []string, exts map[string]bool, found func(n int)) ([]File, []error) {
 	seen := map[fileID]bool{}
 	var files []File
 	var errs []error
@@ -223,36 +229,51 @@ func collect(roots []string, exts map[string]bool) ([]File, []error) {
 				seen[id] = true
 			}
 			files = append(files, File{Path: p, Size: info.Size(), ModTime: info.ModTime()})
+			found(len(files))
 			return nil
 		})
 	}
 	return files, errs
 }
 
-func hashAll(files []File, jobs int) (map[string]string, []error) {
+func hashAll(files []File, jobs int, rep *progress.Reporter) (map[string]string, []error) {
 	var (
 		mu     sync.Mutex
 		wg     sync.WaitGroup
 		hashes = make(map[string]string, len(files))
 		errs   []error
+
+		total, done int64 // byte da leggere e già letti
+		count       int
 	)
-	work := make(chan string)
+	for _, f := range files {
+		total += f.Size
+	}
+	show := func() {
+		rep.Set("Confronto i contenuti: %d/%d file, %s di %s",
+			count, len(files), media.HumanSize(done), media.HumanSize(total))
+	}
+	show()
+	work := make(chan File)
 	for range jobs {
 		wg.Go(func() {
-			for p := range work {
-				h, err := media.HashFile(p)
+			for f := range work {
+				h, err := media.HashFile(f.Path)
 				mu.Lock()
 				if err != nil {
 					errs = append(errs, err)
 				} else {
-					hashes[p] = h
+					hashes[f.Path] = h
 				}
+				count++
+				done += f.Size
+				show()
 				mu.Unlock()
 			}
 		})
 	}
 	for _, f := range files {
-		work <- f.Path
+		work <- f
 	}
 	close(work)
 	wg.Wait()
