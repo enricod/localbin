@@ -112,6 +112,12 @@ Comportamento:
   con `-dry-run`.
   Con `-move` il duplicato viene eliminato dalla sorgente, perché una copia
   identica è già in archivio (con `-dry-run` viene solo indicato).
+- **Sidecar XMP**: con `-move` i file XMP che accompagnano la foto la seguono
+  nella cartella di arrivo. Vengono riconosciuti `foto.orf.xmp` (darktable) e
+  `foto.xmp` (Lightroom e altri); se la foto viene rinominata, il sidecar
+  prende lo stesso nome. Se nella cartella di arrivo esiste già un sidecar con
+  quel nome, quello della sorgente resta dov'è (`XMP SKIPPED:`). In copia, e
+  per i duplicati eliminati dalla sorgente, i sidecar non vengono toccati.
 - **Nomi in conflitto**: se il nome è già usato si aggiunge un suffisso
   `_001`, `_002`, ...
 - **File già al loro posto**: vengono lasciati dove sono, quindi si può

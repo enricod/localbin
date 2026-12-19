@@ -35,6 +35,7 @@ type Stats struct {
 	Duplicates int
 	NoDate     int
 	Errors     int
+	Sidecars   int // sidecar XMP spostati insieme alle foto
 }
 
 // Run organizza tutte le immagini sotto opts.Source in opts.Dest.
@@ -83,6 +84,8 @@ func Run(opts Options, reader exif.Reader) (Stats, error) {
 			st.Errors++
 		}
 	}
+	st.Sidecars = o.sidecars
+	st.Errors += o.sidecarErrors
 	return st, nil
 }
 
@@ -137,6 +140,9 @@ type organizer struct {
 	opts Options
 	dest string
 	dirs map[string]*dirIndex
+
+	sidecars      int // sidecar XMP spostati
+	sidecarErrors int
 }
 
 func (o *organizer) handle(src string, dates map[string]exif.Date) (string, outcome) {
@@ -180,7 +186,8 @@ func (o *organizer) handle(src string, dates map[string]exif.Date) (string, outc
 
 	if o.opts.DryRun {
 		idx.add(dst, src)
-		return fmt.Sprintf("DRY RUN %s: %s -> %s [%s]", action, src, dst, d.Tag), outcomeOK
+		msg := fmt.Sprintf("DRY RUN %s: %s -> %s [%s]", action, src, dst, d.Tag)
+		return msg + o.moveSidecars(src, dst, idx), outcomeOK
 	}
 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -195,7 +202,67 @@ func (o *organizer) handle(src string, dates map[string]exif.Date) (string, outc
 		return fmt.Sprintf("ERROR: %s: %v", src, err), outcomeError
 	}
 	idx.add(dst, dst)
-	return fmt.Sprintf("%s: %s -> %s [%s]", action, src, dst, d.Tag), outcomeOK
+	msg := fmt.Sprintf("%s: %s -> %s [%s]", action, src, dst, d.Tag)
+	return msg + o.moveSidecars(src, dst, idx), outcomeOK
+}
+
+// sidecarExts sono le estensioni dei sidecar XMP cercati accanto alla foto.
+var sidecarExts = []string{".xmp", ".XMP"}
+
+// sidecar è un file XMP che accompagna una foto e il percorso che deve
+// avere accanto alla foto dopo lo spostamento.
+type sidecar struct{ src, dst string }
+
+// findSidecars cerca i sidecar XMP di src nelle due forme in uso:
+// "foto.orf.xmp" (darktable) e "foto.xmp" (Lightroom e altri). Il nome di
+// arrivo segue quello della foto, anche se questa è stata rinominata.
+func findSidecars(src, dst string) []sidecar {
+	stem := func(p string) string { return strings.TrimSuffix(p, filepath.Ext(p)) }
+	var out []sidecar
+	for _, ext := range sidecarExts {
+		for _, c := range []sidecar{
+			{src + ext, dst + ext},
+			{stem(src) + ext, stem(dst) + ext},
+		} {
+			if info, err := os.Lstat(c.src); err == nil && info.Mode().IsRegular() {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// moveSidecars, con Move attivo, sposta accanto a dst i sidecar XMP di
+// src. Un sidecar non viene spostato se nella cartella di arrivo ne
+// esiste già uno con lo stesso nome. Restituisce le righe da aggiungere
+// al messaggio della foto (ognuna preceduta da "\n").
+func (o *organizer) moveSidecars(src, dst string, idx *dirIndex) string {
+	if !o.opts.Move {
+		return ""
+	}
+	var msg strings.Builder
+	for _, sc := range findSidecars(src, dst) {
+		name := filepath.Base(sc.dst)
+		_, err := os.Lstat(sc.dst)
+		switch {
+		case err == nil || idx.names[name]:
+			fmt.Fprintf(&msg, "\nXMP SKIPPED: %s (exists: %s)", sc.src, sc.dst)
+		case o.opts.DryRun:
+			idx.names[name] = true
+			o.sidecars++
+			fmt.Fprintf(&msg, "\nDRY RUN MOVE XMP: %s -> %s", sc.src, sc.dst)
+		default:
+			if err := moveFile(sc.src, sc.dst); err != nil {
+				o.sidecarErrors++
+				fmt.Fprintf(&msg, "\nERROR: %s: %v", sc.src, err)
+				continue
+			}
+			idx.names[name] = true
+			o.sidecars++
+			fmt.Fprintf(&msg, "\nMOVE XMP: %s -> %s", sc.src, sc.dst)
+		}
+	}
+	return msg.String()
 }
 
 func (o *organizer) index(dir string) (*dirIndex, error) {

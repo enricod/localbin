@@ -85,6 +85,8 @@ in base alla data di scatto letta con exiftool (DateTimeOriginal, CreateDate,
 MediaCreateDate, FileModifyDate). I file già presenti nella cartella di arrivo
 con lo stesso contenuto (SHA256) vengono saltati; i nomi in conflitto ricevono
 un suffisso _001, _002, ...
+Con -move i sidecar XMP (foto.orf.xmp o foto.xmp) seguono la foto, se nella
+cartella di arrivo non ce n'è già uno con lo stesso nome.
 
 Opzioni:
 `)
@@ -145,6 +147,9 @@ Opzioni:
 	fmt.Printf("Organizzate:         %d\n", st.Organized)
 	fmt.Printf("Duplicati saltati:   %d\n", st.Duplicates)
 	fmt.Printf("Senza data (saltate): %d\n", st.NoDate)
+	if st.Sidecars > 0 {
+		fmt.Printf("Sidecar XMP spostati: %d\n", st.Sidecars)
+	}
 	if st.Errors > 0 {
 		fmt.Printf("Errori:              %d\n", st.Errors)
 	}

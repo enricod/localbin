@@ -167,3 +167,75 @@ func TestDestInsideSourceIsSkipped(t *testing.T) {
 		t.Errorf("Found = %d, la destinazione non doveva essere visitata", st.Found)
 	}
 }
+
+// Con Move i sidecar XMP seguono la foto, in entrambe le forme del nome,
+// e prendono il nuovo nome se la foto viene rinominata.
+func TestMoveTakesSidecars(t *testing.T) {
+	root := t.TempDir()
+	src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+	day := time.Date(2023, 5, 1, 10, 0, 0, 0, time.UTC)
+	dayDir := filepath.Join(dst, "2023", "2023-05-01")
+
+	write(t, filepath.Join(src, "a.orf"), "AAA")
+	write(t, filepath.Join(src, "a.orf.xmp"), "darktable")
+	write(t, filepath.Join(src, "a.xmp"), "lightroom")
+	write(t, filepath.Join(src, "sub", "b.orf"), "BBB") // verrà rinominata b_001.orf
+	write(t, filepath.Join(src, "sub", "b.orf.XMP"), "b-xmp")
+	write(t, filepath.Join(src, "c.orf"), "CCC")
+	write(t, filepath.Join(src, "c.orf.xmp"), "nuovo") // in arrivo esiste già
+	write(t, filepath.Join(src, "orfano.xmp"), "senza foto")
+	write(t, filepath.Join(dayDir, "b.orf"), "ALTRA")
+	write(t, filepath.Join(dayDir, "c.orf.xmp"), "vecchio")
+
+	var log bytes.Buffer
+	r := fakeReader{"a.orf": day, "b.orf": day, "c.orf": day}
+	st, err := Run(Options{Source: src, Dest: dst, Move: true, Out: &log,
+		Extensions: media.NormalizeExtensions([]string{"orf"})}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Organized != 3 || st.Sidecars != 3 || st.Errors != 0 {
+		t.Errorf("stats = %+v\n%s", st, log.String())
+	}
+	for name, want := range map[string]string{
+		"a.orf.xmp":     "darktable",
+		"a.xmp":         "lightroom",
+		"b_001.orf.XMP": "b-xmp",
+		"c.orf.xmp":     "vecchio", // non sovrascritto
+	} {
+		if got, _ := os.ReadFile(filepath.Join(dayDir, name)); string(got) != want {
+			t.Errorf("%s = %q, want %q\n%s", name, got, want, log.String())
+		}
+	}
+	if !exists(filepath.Join(src, "c.orf.xmp")) {
+		t.Error("il sidecar non spostato deve restare nella sorgente")
+	}
+	if !exists(filepath.Join(src, "orfano.xmp")) {
+		t.Error("un XMP senza foto non va toccato")
+	}
+	if exists(filepath.Join(src, "a.orf.xmp")) || exists(filepath.Join(src, "a.xmp")) {
+		t.Error("i sidecar spostati sono ancora nella sorgente")
+	}
+}
+
+func TestCopyAndDryRunLeaveSidecars(t *testing.T) {
+	for _, opts := range []Options{{}, {Move: true, DryRun: true}} {
+		root := t.TempDir()
+		src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+		write(t, filepath.Join(src, "a.orf"), "AAA")
+		write(t, filepath.Join(src, "a.orf.xmp"), "x")
+		var log bytes.Buffer
+		opts.Source, opts.Dest, opts.Out = src, dst, &log
+		opts.Extensions = media.NormalizeExtensions([]string{"orf"})
+		st, err := Run(opts, fakeReader{"a.orf": time.Date(2023, 5, 1, 0, 0, 0, 0, time.UTC)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !exists(filepath.Join(src, "a.orf.xmp")) || exists(filepath.Join(dst, "2023", "2023-05-01", "a.orf.xmp")) {
+			t.Errorf("%+v: il sidecar è stato spostato\n%s", opts, log.String())
+		}
+		if want := map[bool]int{true: 1, false: 0}[opts.DryRun]; st.Sidecars != want {
+			t.Errorf("dryRun=%v: Sidecars = %d, want %d", opts.DryRun, st.Sidecars, want)
+		}
+	}
+}
