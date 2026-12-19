@@ -12,8 +12,10 @@ import (
 	"strings"
 
 	"github.com/enricod/localbin/internal/cli"
+	"github.com/enricod/localbin/internal/dup"
 	"github.com/enricod/localbin/internal/exif"
 	"github.com/enricod/localbin/internal/jxl"
+	"github.com/enricod/localbin/internal/media"
 	"github.com/enricod/localbin/internal/organize"
 )
 
@@ -25,6 +27,7 @@ Uso:
 Comandi:
   organize   organizza le foto in cartelle ANNO/ANNO-MM-GG per data di scatto
   jxl        converte i JPEG in JPEG XL
+  dup        trova (ed eventualmente elimina) le foto identiche con nomi diversi
 
 Usa "foto <comando> -h" per le opzioni di un comando.
 `
@@ -42,6 +45,8 @@ func run(args []string) int {
 	switch args[0] {
 	case "organize":
 		err = cmdOrganize(args[1:])
+	case "dup":
+		err = cmdDup(args[1:])
 	case "jxl":
 		err = cmdJXL(args[1:])
 	case "-h", "--help", "help":
@@ -118,7 +123,7 @@ Opzioni:
 		Dest:       pos[1],
 		Move:       *move,
 		DryRun:     *dryRun,
-		Extensions: organize.NormalizeExtensions(strings.Split(*ext, ",")),
+		Extensions: media.NormalizeExtensions(strings.Split(*ext, ",")),
 		Out:        out,
 	}
 	st, err := organize.Run(opts, reader)
@@ -196,4 +201,104 @@ Opzioni:
 		return fmt.Errorf("%d conversioni fallite", st.Failed)
 	}
 	return nil
+}
+
+func cmdDup(args []string) error {
+	fs := flag.NewFlagSet("dup", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprint(fs.Output(), `Uso: foto dup [opzioni] DIRECTORY...
+
+Cerca nelle DIRECTORY indicate (e sottocartelle) le immagini con contenuto
+identico (stesso SHA256), anche se hanno nomi diversi, e le elenca a gruppi.
+
+In ogni gruppo il primo file è quello da tenere: quello sotto la cartella
+indicata con -prefer, altrimenti il più vecchio, a parità il percorso più corto.
+Con -delete gli altri file del gruppo vengono eliminati.
+
+Opzioni:
+`)
+		fs.PrintDefaults()
+	}
+	del := fs.Bool("delete", false, "elimina le copie, tenendo un file per gruppo")
+	dryRun := fs.Bool("dry-run", false, "con -delete, mostra cosa verrebbe eliminato senza eliminarlo")
+	prefer := fs.String("prefer", "", "tieni di preferenza i file sotto questa cartella")
+	ext := fs.String("ext", "", "considera solo queste estensioni, separate da virgola (es. JPG,ORF)")
+	jobs := fs.Int("j", runtime.NumCPU(), "file letti in parallelo")
+
+	dirs, err := cli.ParseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(dirs) == 0 {
+		fs.Usage()
+		return errUsage
+	}
+
+	res, err := dup.Find(dup.Options{
+		Dirs:       dirs,
+		Extensions: media.NormalizeExtensions(strings.Split(*ext, ",")),
+		Jobs:       *jobs,
+		Prefer:     *prefer,
+	})
+	if err != nil {
+		return err
+	}
+	for _, e := range res.Errors {
+		fmt.Fprintln(os.Stderr, "ERRORE:", e)
+	}
+
+	var copies, wasted, freed int64
+	failed := len(res.Errors)
+	for _, g := range res.Groups {
+		copies += int64(len(g.Files) - 1)
+		wasted += g.Wasted()
+		fmt.Printf("%d file identici · %s · sha256 %s\n", len(g.Files), humanSize(g.Size), g.Hash[:12])
+		fmt.Printf("  tieni      %s\n", g.Files[0].Path)
+		for _, f := range g.Files[1:] {
+			fmt.Printf("  duplicato  %s\n", f.Path)
+		}
+		if *del && *dryRun {
+			for _, f := range g.Files[1:] {
+				fmt.Printf("  DRY RUN ELIMINA: %s\n", f.Path)
+			}
+		} else if *del {
+			removed, err := dup.Remove(g)
+			for _, p := range removed {
+				fmt.Printf("  ELIMINATO: %s\n", p)
+			}
+			freed += g.Size * int64(len(removed))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "ERRORE:", err)
+				failed++
+			}
+		}
+		fmt.Println()
+	}
+
+	fmt.Printf("File esaminati:       %d\n", res.Scanned)
+	fmt.Printf("Gruppi di duplicati:  %d\n", len(res.Groups))
+	fmt.Printf("Copie in più:         %d\n", copies)
+	if *del && !*dryRun {
+		fmt.Printf("Spazio liberato:      %s\n", humanSize(freed))
+	} else {
+		fmt.Printf("Spazio recuperabile:  %s\n", humanSize(wasted))
+	}
+	if failed > 0 {
+		return errPartial
+	}
+	return nil
+}
+
+// humanSize formatta una dimensione in byte in unità binarie (KiB, MiB, ...).
+func humanSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }

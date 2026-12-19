@@ -7,6 +7,7 @@ in Go. Un unico eseguibile, `foto`, con un sottocomando per ogni strumento:
 |-----------------|---------------------------------------------------------------|
 | `foto organize` | organizza le foto in cartelle `ANNO/ANNO-MM-GG` per data di scatto |
 | `foto jxl`      | converte i JPEG in JPEG XL                                    |
+| `foto dup`      | trova (ed eventualmente elimina) le foto identiche con nomi diversi |
 
 ## Dipendenze
 
@@ -20,6 +21,8 @@ esterni che devono essere installati sulla macchina.
 | `exiftool` | `foto organize`             | `perl-Image-ExifTool` | `libimage-exiftool-perl` | `exiftool`       |
 | `cjxl`     | `foto jxl`                  | `libjxl-utils`       | `libjxl-tools`           | `jpeg-xl`        |
 | `djxl`     | tornare da `.jxl` a `.jpg` (facoltativo) | `libjxl-utils` | `libjxl-tools`     | `jpeg-xl`        |
+
+`foto dup` non richiede programmi esterni.
 
 Facoltativo, solo su Fedora: `perl-IO-Compress-Brotli` permette a exiftool di
 leggere le date dai `.jxl` creati senza `foto jxl`, cioè con i metadati
@@ -154,6 +157,52 @@ foto jxl [-r] [-d DISTANZA] [-j JOBS] [-delete] DIRECTORY
 > compressi con Brotli: per leggerli exiftool ha bisogno di
 > `sudo dnf install perl-IO-Compress-Brotli`.
 
+### `foto dup`: trova le foto duplicate
+
+```sh
+foto dup [-delete] [-dry-run] [-prefer DIR] [-ext JPG,ORF] [-j JOBS] DIRECTORY...
+```
+
+Cerca nelle cartelle indicate, e nelle loro sottocartelle, le immagini con
+**contenuto identico** (stesso SHA256), anche se hanno nomi diversi. Di default
+le **elenca e basta**, senza modificare nulla.
+
+| Opzione       | Descrizione                                                     |
+|---------------|-----------------------------------------------------------------|
+| `-delete`     | elimina le copie, tenendo un file per gruppo                    |
+| `-dry-run`    | con `-delete`, mostra cosa verrebbe eliminato senza eliminarlo  |
+| `-prefer DIR` | tieni di preferenza i file sotto questa cartella                |
+| `-ext LISTA`  | considera solo queste estensioni, separate da virgola           |
+| `-j JOBS`     | file letti in parallelo (default: numero di CPU)                |
+
+In ogni gruppo il file da tenere è scelto così:
+
+1. quello sotto la cartella indicata con `-prefer`, se c'è;
+2. altrimenti il più vecchio (data di modifica);
+3. a parità di data, quello con il percorso più corto.
+
+```
+3 file identici · 2.9 MiB · sha256 50a9f4b32f4d
+  tieni      /home/me/Foto/2023/2023-05-01/P5010001.ORF
+  duplicato  /home/me/Scaricati/foto_copia.orf
+  duplicato  /home/me/Scaricati/altra.ORF
+
+File esaminati:       1520
+Gruppi di duplicati:  1
+Copie in più:         2
+Spazio recuperabile:  5.7 MiB
+```
+
+- L'hash viene calcolato solo per i file che hanno la stessa dimensione di
+  almeno un altro file, quindi la scansione è veloce anche su archivi grandi.
+- Gli hard link e le cartelle passate più volte non contano come duplicati.
+- I file vuoti vengono ignorati.
+- Con `-delete`, prima di eliminare una copia il programma ricalcola l'hash sia
+  del file da tenere sia della copia: se uno dei due è cambiato, non elimina
+  nulla.
+- Non riconosce la stessa foto salvata in formati diversi, per esempio un `.jpg`
+  e il `.jxl` ottenuto convertendolo.
+
 ## Esempio: importare una scheda SD
 
 ```sh
@@ -165,6 +214,10 @@ foto organize /run/media/$USER/SD/DCIM ~/Foto
 
 # 3. converti i JPEG in JPEG XL, eliminando gli originali
 foto jxl -r -delete ~/Foto/2026
+
+# 4. elimina le copie rimaste altrove, tenendo quelle dell'archivio
+foto dup -prefer ~/Foto ~/Foto ~/Scaricati            # prima controlla
+foto dup -prefer ~/Foto -delete ~/Foto ~/Scaricati
 ```
 
 ## Sviluppo
@@ -184,6 +237,8 @@ internal/cli/        opzioni mescolate agli argomenti posizionali
 internal/exif/       lettura delle date tramite exiftool (a blocchi di 500 file)
 internal/organize/   logica di "foto organize"
 internal/jxl/        logica di "foto jxl"
+internal/dup/        logica di "foto dup"
+internal/media/      estensioni delle immagini e calcolo SHA256, comuni ai comandi
 ```
 
 Per aggiungere un comando: crea un package in `internal/`, poi aggiungi una

@@ -3,7 +3,6 @@
 package organize
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -14,15 +13,8 @@ import (
 	"syscall"
 
 	"github.com/enricod/localbin/internal/exif"
+	"github.com/enricod/localbin/internal/media"
 )
-
-// DefaultExtensions sono le estensioni considerate immagini se non
-// ne vengono indicate altre.
-var DefaultExtensions = []string{
-	".jpg", ".jpeg", ".jxl", ".heic", ".tif", ".tiff", ".png",
-	".cr2", ".cr3", ".nef", ".arw", ".raf", ".dng",
-	".orf", ".rw2", ".pef", ".srw", ".mos", ".3fr",
-}
 
 // Options configura un'esecuzione di Run.
 type Options struct {
@@ -30,7 +22,7 @@ type Options struct {
 	Dest       string
 	Move       bool            // sposta invece di copiare
 	DryRun     bool            // mostra le operazioni senza eseguirle
-	Extensions map[string]bool // estensioni minuscole con il punto; nil = DefaultExtensions
+	Extensions map[string]bool // estensioni minuscole con il punto; nil = media.DefaultExtensions
 	Out        io.Writer       // dove scrivere un messaggio per ogni file
 }
 
@@ -43,33 +35,10 @@ type Stats struct {
 	Errors     int
 }
 
-// NormalizeExtensions converte "ORF", ".Jpg" ecc. in un insieme di
-// estensioni minuscole con il punto iniziale. Restituisce nil se vuoto.
-func NormalizeExtensions(exts []string) map[string]bool {
-	out := map[string]bool{}
-	for _, e := range exts {
-		e = strings.ToLower(strings.TrimSpace(e))
-		if e == "" {
-			continue
-		}
-		if !strings.HasPrefix(e, ".") {
-			e = "." + e
-		}
-		out[e] = true
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // Run organizza tutte le immagini sotto opts.Source in opts.Dest.
 func Run(opts Options, reader exif.Reader) (Stats, error) {
 	var st Stats
-	exts := opts.Extensions
-	if exts == nil {
-		exts = NormalizeExtensions(DefaultExtensions)
-	}
+	exts := media.ExtensionsOrDefault(opts.Extensions)
 	src, err := filepath.Abs(opts.Source)
 	if err != nil {
 		return st, err
@@ -282,12 +251,12 @@ func (idx *dirIndex) findDuplicate(src string) (string, error) {
 			continue
 		}
 		if srcHash == "" {
-			if srcHash, err = hashFile(src); err != nil {
+			if srcHash, err = media.HashFile(src); err != nil {
 				return "", err
 			}
 		}
 		if e.hash == "" {
-			if e.hash, err = hashFile(e.content); err != nil {
+			if e.hash, err = media.HashFile(e.content); err != nil {
 				return "", err
 			}
 		}
@@ -321,19 +290,6 @@ func (idx *dirIndex) add(dst, content string) {
 		size = info.Size()
 	}
 	idx.entries = append(idx.entries, &entry{content: content, size: size})
-}
-
-func hashFile(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
 // copyFile copia src in dst (che non deve esistere), preservando

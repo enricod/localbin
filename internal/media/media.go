@@ -1,0 +1,61 @@
+// Package media contiene ciò che è comune ai comandi che elaborano foto:
+// le estensioni riconosciute come immagini e il calcolo dell'hash.
+package media
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+// DefaultExtensions sono le estensioni considerate immagini se non
+// ne vengono indicate altre.
+var DefaultExtensions = []string{
+	".jpg", ".jpeg", ".jxl", ".heic", ".tif", ".tiff", ".png",
+	".cr2", ".cr3", ".nef", ".arw", ".raf", ".dng",
+	".orf", ".rw2", ".pef", ".srw", ".mos", ".3fr",
+}
+
+// NormalizeExtensions converte "ORF", ".Jpg" ecc. in un insieme di
+// estensioni minuscole con il punto iniziale. Restituisce nil se vuoto.
+func NormalizeExtensions(exts []string) map[string]bool {
+	out := map[string]bool{}
+	for _, e := range exts {
+		e = strings.ToLower(strings.TrimSpace(e))
+		if e == "" {
+			continue
+		}
+		if !strings.HasPrefix(e, ".") {
+			e = "." + e
+		}
+		out[e] = true
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// ExtensionsOrDefault restituisce exts, o DefaultExtensions se è nil.
+func ExtensionsOrDefault(exts map[string]bool) map[string]bool {
+	if exts == nil {
+		return NormalizeExtensions(DefaultExtensions)
+	}
+	return exts
+}
+
+// HashFile restituisce lo SHA256 esadecimale del contenuto di path.
+func HashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}

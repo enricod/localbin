@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/enricod/localbin/internal/exif"
+	"github.com/enricod/localbin/internal/media"
 )
 
 type fakeReader map[string]time.Time // nome base -> data
@@ -145,7 +146,7 @@ func TestRunInPlaceIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	r["a_001.jpg"] = r["a.jpg"]
-	st, err := Run(Options{Source: dst, Dest: dst, Move: true, Extensions: NormalizeExtensions([]string{"jpg"})}, r)
+	st, err := Run(Options{Source: dst, Dest: dst, Move: true, Extensions: media.NormalizeExtensions([]string{"jpg"})}, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,15 +165,5 @@ func TestDestInsideSourceIsSkipped(t *testing.T) {
 	}
 	if st.Found != 4 {
 		t.Errorf("Found = %d, la destinazione non doveva essere visitata", st.Found)
-	}
-}
-
-func TestNormalizeExtensions(t *testing.T) {
-	got := NormalizeExtensions([]string{"ORF", ".Jpg", " ", ""})
-	if len(got) != 2 || !got[".orf"] || !got[".jpg"] {
-		t.Errorf("got %v", got)
-	}
-	if NormalizeExtensions([]string{""}) != nil {
-		t.Error("vuoto deve dare nil")
 	}
 }
