@@ -4,6 +4,7 @@ package dup
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,10 +23,11 @@ import (
 // Options configura la ricerca.
 type Options struct {
 	Dirs       []string
-	Extensions map[string]bool    // nil = media.DefaultExtensions
-	Jobs       int                // hash calcolati in parallelo
-	Prefer     string             // se non vuoto, i file sotto questa cartella vengono sempre tenuti
-	Progress   *progress.Reporter // riga di stato; nil = nessuna
+	Extensions map[string]bool // nil = media.DefaultExtensions
+	Jobs       int             // hash calcolati in parallelo
+	Prefer     string          // se non vuoto, i file sotto questa cartella vengono sempre tenuti
+	Progress   progress.Sink   // avanzamento; nil = nessuno
+	Context    context.Context // per interrompere; nil = mai
 }
 
 // File è un file trovato durante la ricerca.
@@ -72,6 +74,11 @@ type Result struct {
 // restituiti sono quelli reali, con i link simbolici risolti.
 func Find(opts Options) (Result, error) {
 	var res Result
+	prog := progress.OrNop(opts.Progress)
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	exts := media.ExtensionsOrDefault(opts.Extensions)
 
 	roots := make([]string, 0, len(opts.Dirs))
@@ -87,11 +94,14 @@ func Find(opts Options) (Result, error) {
 		return res, err
 	}
 
-	opts.Progress.Set("Cerco le immagini…")
-	files, walkErrs := collect(roots, exts, func(n int) {
-		opts.Progress.Set("Cerco le immagini: %d trovate", n)
+	prog.Set("Cerco le immagini…")
+	files, walkErrs := collect(ctx, roots, exts, func(n int) {
+		prog.Set("Cerco le immagini: %d trovate", n)
 	})
 	res.Scanned = len(files)
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 
 	bySize := map[int64][]File{}
 	for _, f := range files {
@@ -104,8 +114,11 @@ func Find(opts Options) (Result, error) {
 		}
 	}
 
-	hashes, hashErrs := hashAll(candidates, max(opts.Jobs, 1), opts.Progress)
+	hashes, hashErrs := hashAll(ctx, candidates, max(opts.Jobs, 1), prog)
 	res.Errors = append(walkErrs, hashErrs...)
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 
 	byHash := map[string][]File{}
 	for _, f := range candidates {
@@ -200,12 +213,15 @@ type fileID struct{ dev, ino uint64 }
 // file che non si riescono a leggere vengono saltati e riportati tra gli
 // errori, senza interrompere la ricerca. found viene chiamata a ogni
 // immagine trovata, con il totale finora.
-func collect(roots []string, exts map[string]bool, found func(n int)) ([]File, []error) {
+func collect(ctx context.Context, roots []string, exts map[string]bool, found func(n int)) ([]File, []error) {
 	seen := map[fileID]bool{}
 	var files []File
 	var errs []error
 	for _, root := range roots {
 		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return filepath.SkipAll
+			}
 			if err != nil {
 				errs = append(errs, err)
 				if d != nil && d.IsDir() {
@@ -236,7 +252,7 @@ func collect(roots []string, exts map[string]bool, found func(n int)) ([]File, [
 	return files, errs
 }
 
-func hashAll(files []File, jobs int, rep *progress.Reporter) (map[string]string, []error) {
+func hashAll(ctx context.Context, files []File, jobs int, rep progress.Sink) (map[string]string, []error) {
 	var (
 		mu     sync.Mutex
 		wg     sync.WaitGroup
@@ -258,9 +274,14 @@ func hashAll(files []File, jobs int, rep *progress.Reporter) (map[string]string,
 	for range jobs {
 		wg.Go(func() {
 			for f := range work {
-				h, err := media.HashFile(f.Path)
+				if ctx.Err() != nil {
+					continue
+				}
+				h, err := media.HashFileContext(ctx, f.Path)
 				mu.Lock()
-				if err != nil {
+				if ctx.Err() != nil {
+					// interrotto: non è un errore del file
+				} else if err != nil {
 					errs = append(errs, err)
 				} else {
 					hashes[f.Path] = h
@@ -273,6 +294,9 @@ func hashAll(files []File, jobs int, rep *progress.Reporter) (map[string]string,
 		})
 	}
 	for _, f := range files {
+		if ctx.Err() != nil {
+			break
+		}
 		work <- f
 	}
 	close(work)

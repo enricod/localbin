@@ -3,6 +3,7 @@
 package organize
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,11 +22,12 @@ import (
 type Options struct {
 	Source     string
 	Dest       string
-	Move       bool               // sposta invece di copiare
-	DryRun     bool               // mostra le operazioni senza eseguirle
-	Extensions map[string]bool    // estensioni minuscole con il punto; nil = media.DefaultExtensions
-	Out        io.Writer          // dove scrivere un messaggio per ogni file
-	Progress   *progress.Reporter // riga di stato; nil = nessuna
+	Move       bool            // sposta invece di copiare
+	DryRun     bool            // mostra le operazioni senza eseguirle
+	Extensions map[string]bool // estensioni minuscole con il punto; nil = media.DefaultExtensions
+	Out        io.Writer       // dove scrivere un messaggio per ogni file
+	Progress   progress.Sink   // avanzamento; nil = nessuno
+	Context    context.Context // per interrompere; nil = mai
 }
 
 // Stats riassume l'esito di Run.
@@ -41,6 +43,11 @@ type Stats struct {
 // Run organizza tutte le immagini sotto opts.Source in opts.Dest.
 func Run(opts Options, reader exif.Reader) (Stats, error) {
 	var st Stats
+	prog := progress.OrNop(opts.Progress)
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	exts := media.ExtensionsOrDefault(opts.Extensions)
 	src, err := filepath.Abs(opts.Source)
 	if err != nil {
@@ -51,15 +58,15 @@ func Run(opts Options, reader exif.Reader) (Stats, error) {
 		return st, err
 	}
 
-	opts.Progress.Set("Cerco le immagini…")
-	files, err := collect(src, dest, exts, func(n int) {
-		opts.Progress.Set("Cerco le immagini: %d trovate", n)
+	prog.Set("Cerco le immagini…")
+	files, err := collect(ctx, src, dest, exts, func(n int) {
+		prog.Set("Cerco le immagini: %d trovate", n)
 	})
 	if err != nil {
 		return st, err
 	}
 	st.Found = len(files)
-	opts.Progress.Set("Leggo le date di %d immagini…", len(files))
+	prog.Set("Leggo le date di %d immagini…", len(files))
 
 	dates, err := reader.Dates(files)
 	if err != nil {
@@ -68,7 +75,12 @@ func Run(opts Options, reader exif.Reader) (Stats, error) {
 
 	o := &organizer{opts: opts, dest: dest, dirs: map[string]*dirIndex{}}
 	for i, f := range files {
-		opts.Progress.Set("Organizzo %d/%d: %s", i+1, len(files), filepath.Base(f))
+		if err := ctx.Err(); err != nil {
+			st.Sidecars = o.sidecars
+			st.Errors += o.sidecarErrors
+			return st, err
+		}
+		prog.Set("Organizzo %d/%d: %s", i+1, len(files), filepath.Base(f))
 		msg, outcome := o.handle(f, dates)
 		if msg != "" && opts.Out != nil {
 			fmt.Fprintln(opts.Out, msg)
@@ -92,7 +104,7 @@ func Run(opts Options, reader exif.Reader) (Stats, error) {
 // collect elenca le immagini sotto src. Se dest è una sottocartella di
 // src non viene visitata, per non rielaborare i file appena organizzati.
 // found viene chiamata a ogni immagine trovata, con il totale finora.
-func collect(src, dest string, exts map[string]bool, found func(n int)) ([]string, error) {
+func collect(ctx context.Context, src, dest string, exts map[string]bool, found func(n int)) ([]string, error) {
 	info, err := os.Stat(src)
 	if err != nil {
 		return nil, err
@@ -105,6 +117,9 @@ func collect(src, dest string, exts map[string]bool, found func(n int)) ([]strin
 	var files []string
 	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if d.IsDir() {

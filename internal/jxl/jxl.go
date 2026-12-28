@@ -3,6 +3,7 @@ package jxl
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,8 +25,9 @@ type Options struct {
 	Delete    bool // elimina il JPEG dopo una conversione riuscita
 	Out       io.Writer
 	Err       io.Writer
-	Bin       string             // percorso di cjxl; default "cjxl"
-	Progress  *progress.Reporter // riga di stato; nil = nessuna
+	Bin       string          // percorso di cjxl; default "cjxl"
+	Progress  progress.Sink   // avanzamento; nil = nessuno
+	Context   context.Context // per interrompere; nil = mai
 }
 
 // Stats riassume l'esito di Run.
@@ -74,7 +76,12 @@ func FindJPEGs(dir string, recursive bool) ([]string, error) {
 
 // Run converte tutti i JPEG trovati, con opts.Jobs conversioni in parallelo.
 func Run(opts Options) (Stats, error) {
-	opts.Progress.Set("Cerco i JPEG…")
+	prog := progress.OrNop(opts.Progress)
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	prog.Set("Cerco i JPEG…")
 	files, err := FindJPEGs(opts.Dir, opts.Recursive)
 	if err != nil {
 		return Stats{}, err
@@ -83,7 +90,7 @@ func Run(opts Options) (Stats, error) {
 	done := 0
 	// progress va chiamata con mu acquisito.
 	progress := func() {
-		opts.Progress.Set("Converto in JPEG XL: %d/%d fatti", done, len(files))
+		prog.Set("Converto in JPEG XL: %d/%d fatti", done, len(files))
 	}
 	progress()
 
@@ -96,7 +103,10 @@ func Run(opts Options) (Stats, error) {
 	for range jobs {
 		wg.Go(func() {
 			for src := range work {
-				res := convertOne(src, opts)
+				res := convertOne(ctx, src, opts)
+				if ctx.Err() != nil && res.err != nil {
+					continue // conversione interrotta, non è un errore del file
+				}
 				mu.Lock()
 				res.report(opts, &st)
 				done++
@@ -110,6 +120,9 @@ func Run(opts Options) (Stats, error) {
 	// scrivono sullo stesso file e con -delete non si perde nessun JPEG.
 	owner := make(map[string]string, len(files))
 	for _, f := range files {
+		if ctx.Err() != nil {
+			break
+		}
 		dst := DestPath(f)
 		if first, ok := owner[dst]; ok {
 			mu.Lock()
@@ -120,11 +133,14 @@ func Run(opts Options) (Stats, error) {
 			continue
 		}
 		owner[dst] = f
-		work <- f
+		select {
+		case work <- f:
+		case <-ctx.Done():
+		}
 	}
 	close(work)
 	wg.Wait()
-	return st, nil
+	return st, ctx.Err()
 }
 
 type result struct {
@@ -167,7 +183,7 @@ func DestPath(src string) string {
 	return strings.TrimSuffix(src, filepath.Ext(src)) + ".jxl"
 }
 
-func convertOne(src string, opts Options) result {
+func convertOne(ctx context.Context, src string, opts Options) result {
 	r := result{src: src, dst: DestPath(src)}
 	if _, err := os.Lstat(r.dst); err == nil {
 		r.skipped = true
@@ -193,7 +209,7 @@ func convertOne(src string, opts Options) result {
 	args = append(args, "--quiet", "--", src, r.dst)
 
 	var stderr bytes.Buffer
-	cmd := exec.Command(bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		os.Remove(r.dst)
@@ -222,4 +238,24 @@ func convertOne(src string, opts Options) result {
 		}
 	}
 	return r
+}
+
+// Plan divide i JPEG trovati tra quelli che Run convertirebbe e quelli
+// che salterebbe (perché il .jxl esiste già o un altro JPEG produce lo
+// stesso .jxl). Restituisce anche la dimensione totale dei primi.
+func Plan(files []string) (todo []string, skipped int, bytes int64) {
+	owner := make(map[string]bool, len(files))
+	for _, f := range files {
+		dst := DestPath(f)
+		if _, err := os.Lstat(dst); err == nil || owner[dst] {
+			skipped++
+			continue
+		}
+		owner[dst] = true
+		todo = append(todo, f)
+		if info, err := os.Stat(f); err == nil {
+			bytes += info.Size()
+		}
+	}
+	return todo, skipped, bytes
 }

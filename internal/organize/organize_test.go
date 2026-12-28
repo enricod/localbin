@@ -2,6 +2,8 @@ package organize
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -237,5 +239,18 @@ func TestCopyAndDryRunLeaveSidecars(t *testing.T) {
 		if want := map[bool]int{true: 1, false: 0}[opts.DryRun]; st.Sidecars != want {
 			t.Errorf("dryRun=%v: Sidecars = %d, want %d", opts.DryRun, st.Sidecars, want)
 		}
+	}
+}
+
+func TestRunCancelled(t *testing.T) {
+	src, dst, r := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Run(Options{Source: src, Dest: dst, Move: true, Context: ctx}, r)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if !exists(filepath.Join(src, "a.jpg")) || exists(filepath.Join(dst, "2023", "2023-05-01", "a.jpg")) {
+		t.Error("un'esecuzione interrotta in partenza non deve spostare nulla")
 	}
 }

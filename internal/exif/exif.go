@@ -3,6 +3,7 @@ package exif
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -49,6 +50,8 @@ type Exiftool struct {
 	// Progress, se non nil, viene chiamata all'inizio e dopo ogni blocco
 	// con il numero di file già letti e il totale.
 	Progress func(done, total int)
+	// Context, se non nil, permette di interrompere la lettura.
+	Context context.Context
 }
 
 // CheckAvailable verifica che exiftool sia installato.
@@ -73,10 +76,17 @@ func (e Exiftool) Dates(paths []string) (map[string]Date, error) {
 	if progress == nil {
 		progress = func(int, int) {}
 	}
+	ctx := e.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	progress(0, len(paths))
 	for start := 0; start < len(paths); start += batchSize {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		end := min(start+batchSize, len(paths))
-		if err := e.readBatch(paths[start:end], out); err != nil {
+		if err := e.readBatch(ctx, paths[start:end], out); err != nil {
 			return nil, err
 		}
 		progress(end, len(paths))
@@ -84,7 +94,7 @@ func (e Exiftool) Dates(paths []string) (map[string]Date, error) {
 	return out, nil
 }
 
-func (e Exiftool) readBatch(paths []string, out map[string]Date) error {
+func (e Exiftool) readBatch(ctx context.Context, paths []string, out map[string]Date) error {
 	args := []string{"-json", "-d", exiftoolDateFmt}
 	for _, t := range DateTags {
 		args = append(args, "-"+t)
@@ -93,10 +103,13 @@ func (e Exiftool) readBatch(paths []string, out map[string]Date) error {
 	args = append(args, paths...)
 
 	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(e.bin(), args...)
+	cmd := exec.CommandContext(ctx, e.bin(), args...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	// exiftool esce con codice != 0 anche se un solo file del blocco
 	// non è leggibile: usiamo comunque l'output degli altri.

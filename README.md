@@ -8,6 +8,7 @@ in Go. Un unico eseguibile, `foto`, con un sottocomando per ogni strumento:
 | `foto organize` | organizza le foto in cartelle `ANNO/ANNO-MM-GG` per data di scatto |
 | `foto jxl`      | converte i JPEG in JPEG XL                                    |
 | `foto dup`      | trova (ed eventualmente elimina) le foto identiche con nomi diversi |
+| `foto tui`      | interfaccia a tutto schermo: naviga le cartelle e lancia i comandi  |
 
 ## Dipendenze
 
@@ -50,7 +51,9 @@ Versioni con cui è stato provato: exiftool 13.55, libjxl 0.11.2.
 | Go        | ≥ 1.25   | `golang` | `golang-go`     | `go`             |
 | make      | qualsiasi | `make`  | `make`          | già presente     |
 
-Il progetto usa solo la libreria standard di Go, senza moduli esterni.
+I comandi usano solo la libreria standard di Go. L'interfaccia `foto tui` usa
+[Bubble Tea](https://github.com/charmbracelet/bubbletea), che `go build`
+scarica da solo alla prima compilazione.
 
 > Su Debian e Ubuntu meno recenti, il pacchetto `golang-go` può essere più
 > vecchio di Go 1.25: in quel caso installa Go da <https://go.dev/dl/>.
@@ -230,6 +233,35 @@ Spazio recuperabile:  5.7 MiB
 - Non riconosce la stessa foto salvata in formati diversi, per esempio un `.jpg`
   e il `.jxl` ottenuto convertendolo.
 
+### `foto tui`: interfaccia a tutto schermo
+
+```sh
+foto tui [DIRECTORY]      # senza argomento parte dalla directory corrente
+```
+
+A sinistra c'è il contenuto della cartella, a destra i dettagli della voce
+selezionata: per una cartella il numero di immagini per tipo e lo spazio
+occupato, per un'immagine la data di scatto e gli eventuali sidecar XMP.
+
+| Tasto                 | Azione                                              |
+|-----------------------|-----------------------------------------------------|
+| `↑` `↓` (o `j` `k`)   | muove il cursore                                    |
+| `Invio` / `Backspace` | entra nella cartella / torna alla superiore         |
+| `Spazio`              | segna una cartella (`c` toglie tutti i segni)       |
+| `o` `x` `d`           | lancia `organize`, `jxl`, `dup`                     |
+| `?` / `q`             | aiuto / esce                                        |
+
+- `organize` e `jxl` lavorano sulla cartella mostrata. Per `organize`, se è
+  segnata una sola cartella viene proposta come destinazione.
+- `dup` cerca nelle cartelle segnate, o in quella mostrata se non ce ne sono.
+- Nei campi che chiedono una cartella (la destinazione di `organize`, la
+  cartella da tenere di `dup`) `Invio` apre un dialogo per sceglierla
+  sfogliando; in alternativa si può scrivere il percorso.
+- Ogni comando apre un modulo con le sue opzioni e poi esegue una **prova** che
+  non modifica nulla. I file vengono toccati solo dopo aver risposto `s` alla
+  domanda di conferma.
+- Durante l'esecuzione `Esc` interrompe.
+
 ## Esempio: importare una scheda SD
 
 ```sh
@@ -267,6 +299,7 @@ internal/jxl/        logica di "foto jxl"
 internal/dup/        logica di "foto dup"
 internal/media/      estensioni delle immagini e calcolo SHA256, comuni ai comandi
 internal/progress/   riga di stato mostrata durante le operazioni lunghe
+internal/tui/        interfaccia a tutto schermo ("foto tui")
 ```
 
 Per aggiungere un comando: crea un package in `internal/`, poi aggiungi una

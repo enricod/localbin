@@ -141,3 +141,21 @@ func elapsed(d time.Duration) string {
 	}
 	return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
 }
+
+// Sink riceve il testo di avanzamento di un'operazione lunga. *Reporter
+// lo scrive sul terminale; un'interfaccia grafica può mostrarlo altrove.
+type Sink interface {
+	Set(format string, args ...any)
+}
+
+type nopSink struct{}
+
+func (nopSink) Set(string, ...any) {}
+
+// OrNop restituisce s, o un Sink che non fa nulla se s è nil.
+func OrNop(s Sink) Sink {
+	if s == nil {
+		return nopSink{}
+	}
+	return s
+}

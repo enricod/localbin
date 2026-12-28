@@ -1,6 +1,8 @@
 package dup
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -270,5 +272,14 @@ func TestRenameThenRemoveRestoresWhenKeepVanishes(t *testing.T) {
 	}
 	if _, err := os.Lstat(p + tmpSuffix); err == nil {
 		t.Error("è rimasto il file temporaneo")
+	}
+}
+
+func TestFindCancelled(t *testing.T) {
+	root := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Find(Options{Dirs: []string{root}, Context: ctx}); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }

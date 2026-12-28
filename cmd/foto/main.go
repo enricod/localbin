@@ -18,6 +18,7 @@ import (
 	"github.com/enricod/localbin/internal/media"
 	"github.com/enricod/localbin/internal/organize"
 	"github.com/enricod/localbin/internal/progress"
+	"github.com/enricod/localbin/internal/tui"
 )
 
 const usage = `foto — strumenti per la gestione delle fotografie
@@ -29,6 +30,7 @@ Comandi:
   organize   organizza le foto in cartelle ANNO/ANNO-MM-GG per data di scatto
   jxl        converte i JPEG in JPEG XL
   dup        trova (ed eventualmente elimina) le foto identiche con nomi diversi
+  tui        interfaccia a tutto schermo: naviga le cartelle e lancia i comandi
 
 Usa "foto <comando> -h" per le opzioni di un comando.
 `
@@ -48,6 +50,8 @@ func run(args []string) int {
 		err = cmdOrganize(args[1:])
 	case "dup":
 		err = cmdDup(args[1:])
+	case "tui":
+		err = cmdTUI(args[1:])
 	case "jxl":
 		err = cmdJXL(args[1:])
 	case "-h", "--help", "help":
@@ -315,4 +319,33 @@ Opzioni:
 		return errPartial
 	}
 	return nil
+}
+
+func cmdTUI(args []string) error {
+	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprint(fs.Output(), `Uso: foto tui [DIRECTORY]
+
+Apre un'interfaccia a tutto schermo per navigare tra le cartelle, vedere il
+contenuto e lanciare organize, jxl e dup. Senza argomento parte dalla
+directory corrente. Dentro l'interfaccia, "?" mostra i tasti.
+`)
+	}
+	pos, err := cli.ParseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	dir := "."
+	switch len(pos) {
+	case 0:
+	case 1:
+		dir = pos[0]
+	default:
+		fs.Usage()
+		return errUsage
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("directory non trovata: %s", dir)
+	}
+	return tui.Run(dir)
 }

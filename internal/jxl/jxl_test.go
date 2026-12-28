@@ -2,6 +2,8 @@ package jxl
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	"os"
@@ -143,5 +145,28 @@ func TestRunSameDestination(t *testing.T) {
 	}
 	if left != 1 {
 		t.Errorf("JPEG rimasti = %d, want 1\nout=%s", left, out.String())
+	}
+}
+
+// Un'interruzione ferma le conversioni e non lascia .jxl a metà.
+func TestRunCancelled(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"a.jpg", "b.jpg", "c.jpg"} {
+		writeJPEG(t, filepath.Join(dir, n))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel) // fakeCjxl impiega 200 ms
+	var out, errb bytes.Buffer
+	st, err := Run(Options{Dir: dir, Jobs: 1, Delete: true, Out: &out, Err: &errb, Bin: fakeCjxl(t), Context: ctx})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if st.Converted != 0 || st.Failed != 0 {
+		t.Errorf("stats = %+v\n%s%s", st, out.String(), errb.String())
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*.jxl"))
+	jpgs, _ := filepath.Glob(filepath.Join(dir, "*.jpg"))
+	if len(left) != 0 || len(jpgs) != 3 {
+		t.Errorf("jxl rimasti = %v, jpg = %v", left, jpgs)
 	}
 }

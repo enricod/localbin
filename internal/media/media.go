@@ -3,6 +3,7 @@
 package media
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -48,16 +49,35 @@ func ExtensionsOrDefault(exts map[string]bool) map[string]bool {
 
 // HashFile restituisce lo SHA256 esadecimale del contenuto di path.
 func HashFile(path string) (string, error) {
+	return HashFileContext(context.Background(), path)
+}
+
+// HashFileContext è come HashFile, ma smette di leggere se ctx viene
+// annullato: utile per interrompere subito anche su file molto grandi.
+func HashFileContext(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, ctxReader{ctx, f}); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// ctxReader interrompe la lettura quando il contesto viene annullato.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // HumanSize formatta una dimensione in byte in unità binarie (KiB, MiB, ...).
